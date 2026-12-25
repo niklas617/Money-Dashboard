@@ -285,6 +285,8 @@ export type Transaction = {
   date: string
   account_id: number
   category_id: number
+  /** Neutrale Buchung: zählt in den Kontostand, aber nicht in Monats-Statistiken. */
+  neutral?: boolean
   user_id?: number
 }
 
@@ -380,10 +382,11 @@ export const api = {
     account_id: number
     category_id: number
     date: string
+    neutral?: boolean
   }) => request<Transaction>('/transactions/', { method: 'POST', json: payload }),
   updateTransaction: (
     id: number,
-    payload: { amount: number; note: string; category_id: number; account_id: number; date: string },
+    payload: { amount: number; note: string; category_id: number; account_id: number; date: string; neutral?: boolean },
   ) => request<Transaction>(`/transactions/${id}`, { method: 'PUT', json: payload }),
   deleteTransaction: (id: number) => request(`/transactions/${id}`, { method: 'DELETE' }),
   // KI-Kontoauszug-Scan: Bild hochladen -> Gemini liest Buchungen aus und speichert sie.

@@ -32,7 +32,7 @@ export function Budgets() {
       for (const txs of results) {
         for (const t of txs) {
           const d = new Date(t.date)
-          if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && t.amount < 0) {
+          if (!t.neutral && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && t.amount < 0) {
             m.set(t.category_id, (m.get(t.category_id) ?? 0) + Math.abs(t.amount))
           }
         }

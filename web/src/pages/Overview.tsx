@@ -50,7 +50,10 @@ export function Overview() {
       const results = await Promise.all(
         accounts.map((a) => api.getTransactions(a.id, year).catch(() => [])),
       )
-      const all = results.flat().map((t) => ({ amount: t.amount, date: t.date }))
+      const all = results
+        .flat()
+        .filter((t) => !t.neutral)
+        .map((t) => ({ amount: t.amount, date: t.date }))
       setCashflow(monthlyCashflow(all))
     } catch {
       /* egal */

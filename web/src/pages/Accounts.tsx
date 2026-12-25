@@ -115,6 +115,8 @@ export function Accounts() {
     let mIncome = 0
     let mExpense = 0
     for (const t of txs) {
+      // Neutrale Buchungen zaehlen in den Kontostand, aber nicht in die Statistik.
+      if (t.neutral) continue
       const name = catMap.get(t.category_id) ?? 'Unbekannt'
       if (t.amount > 0) {
         income += t.amount
@@ -135,22 +137,29 @@ export function Accounts() {
   }, [txs, catMap, now])
 
   // Cashflow-Karte: laufender Monat, sonst jüngster Monat mit Buchungen (nie leer).
+  // Neutrale Buchungen werden ausgeklammert (sollen das Monatsvolumen nicht verfaelschen).
   const cashflow = useMemo(
-    () => monthlyCashflow(txs.map((t) => ({ amount: t.amount, date: t.date }))),
+    () => monthlyCashflow(txs.filter((t) => !t.neutral).map((t) => ({ amount: t.amount, date: t.date }))),
     [txs],
   )
 
-  // Kontostand-Verlauf: kumuliert ab Jahresanfangssaldo
+  // Kontostand-Verlauf: beginnt mit dem Anfangssaldo als eigener Basis-Punkt (ein Tag vor
+  // der ersten Buchung) und steigt/faellt kumuliert mit JEDER Buchung – auch neutralen,
+  // denn sie veraendern den echten Kontostand. So wird z. B. eine grosse Ausgabe sofort
+  // als sichtbare Stufe nach unten gezeichnet (nicht nur als geaenderte Zahl).
   const balanceSeries = useMemo(() => {
     if (txs.length === 0) return []
     const sorted = [...txs].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-    const yearNet = txs.reduce((s, t) => s + t.amount, 0)
-    let running = balance - yearNet // Kontostand zu Jahresbeginn
-    return sorted.map((t) => {
+    const firstDate = new Date(sorted[0].date)
+    const baseDate = new Date(firstDate.getTime() - 86_400_000)
+    const series = [{ date: baseDate.toISOString().slice(0, 10), value: opening }]
+    let running = opening
+    for (const t of sorted) {
       running += t.amount
-      return { date: String(t.date).slice(0, 10), value: running }
-    })
-  }, [txs, balance])
+      series.push({ date: String(t.date).slice(0, 10), value: running })
+    }
+    return series
+  }, [txs, opening])
 
   const visibleTxs = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -559,7 +568,14 @@ export function TxRow({
         {isIncome ? <ArrowDownLeft size={17} /> : <ArrowUpRight size={17} />}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px] font-semibold text-text-primary">{t.note || category}</div>
+        <div className="flex items-center gap-1.5">
+          <span className="truncate text-[14px] font-semibold text-text-primary">{t.note || category}</span>
+          {t.neutral && (
+            <span className="shrink-0 rounded-[4px] bg-surface-high px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-text-muted">
+              neutral
+            </span>
+          )}
+        </div>
         <div className="text-[11.5px] text-text-muted">
           {category} · {new Date(t.date).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}
         </div>
@@ -643,6 +659,7 @@ export function BookingModal({
   const [note, setNote] = useState('')
   const [categoryId, setCategoryId] = useState<number | null>(null)
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [neutral, setNeutral] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -653,12 +670,14 @@ export function BookingModal({
         setNote(editTx.note)
         setCategoryId(editTx.category_id)
         setDate(new Date(editTx.date).toISOString().slice(0, 10))
+        setNeutral(!!editTx.neutral)
       } else {
         setType('expense')
         setAmount('')
         setNote('')
         setCategoryId(categories[0]?.id ?? null)
         setDate(new Date().toISOString().slice(0, 10))
+        setNeutral(false)
       }
     }
   }, [open, editTx, categories])
@@ -670,7 +689,7 @@ export function BookingModal({
     const signed = type === 'expense' ? -Math.abs(amt) : Math.abs(amt)
     setSaving(true)
     try {
-      const payload = { amount: signed, note, account_id: accountId, category_id: categoryId, date: `${date}T12:00:00` }
+      const payload = { amount: signed, note, account_id: accountId, category_id: categoryId, date: `${date}T12:00:00`, neutral }
       if (isEdit && editTx) {
         await api.updateTransaction(editTx.id, payload)
         toast.success('Buchung aktualisiert.')
@@ -739,6 +758,32 @@ export function BookingModal({
             <span className="text-[12px] font-semibold text-text-secondary">Datum</span>
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="input [color-scheme:dark]" />
           </label>
+
+          <button
+            type="button"
+            onClick={() => setNeutral((v) => !v)}
+            className="flex items-start gap-3 rounded-md border border-border bg-surface p-3.5 text-left transition-colors hover:border-border-strong"
+          >
+            <span
+              className={cn(
+                'mt-0.5 flex h-5 w-9 shrink-0 items-center rounded-pill p-0.5 transition-colors',
+                neutral ? 'bg-mint' : 'bg-surface-high',
+              )}
+            >
+              <span
+                className={cn(
+                  'h-4 w-4 rounded-full bg-white transition-transform',
+                  neutral ? 'translate-x-4' : 'translate-x-0',
+                )}
+              />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[13.5px] font-bold text-text-primary">Neutrale Buchung</span>
+              <span className="block text-[11.5px] leading-snug text-text-muted">
+                Zählt in den Kontostand, aber nicht in Monats-Cashflow, Analyse &amp; Budgets.
+              </span>
+            </span>
+          </button>
 
           <button onClick={save} disabled={saving} className="btn-primary w-full">
             {saving ? <Spinner size={18} className="border-on-mint/40 border-t-on-mint" /> : isEdit ? 'Änderungen speichern' : 'Buchung speichern'}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 import requests as http_requests
@@ -979,7 +979,7 @@ def get_net_worth_history(
     current_user: User = Depends(get_current_user),
 ):
     import pandas as pd
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     # 1. Portfolio Historie berechnen
     trades = session.exec(select(Trade).where(Trade.user_id == current_user.id)).all()
@@ -1027,6 +1027,13 @@ def get_net_worth_history(
         sorted_fiat = sorted(fiat_tx, key=lambda t: t.date)
         fiat_start = _to_date(sorted_fiat[0].date)
         fiat_today = datetime.utcnow().date()
+
+        # Basislinie: der Kontostand VOR der ersten Buchung = Anfangssaldo. Als eigener,
+        # datierter Punkt (ein Tag vor der ersten Buchung) sorgt er dafuer, dass schon die
+        # erste Buchung als sichtbare Stufe erscheint – statt als einzelner flacher Punkt,
+        # den der automatisch skalierte Chart nicht von "keine Aenderung" unterscheiden kann.
+        baseline_d = fiat_start - timedelta(days=1)
+        fiat_history[baseline_d.strftime("%Y-%m-%d")] = fiat_balance
 
         tx_idx = 0
         for current_dt in pd.date_range(start=fiat_start, end=fiat_today, freq="D"):

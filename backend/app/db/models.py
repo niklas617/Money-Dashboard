@@ -32,7 +32,12 @@ class Transaction(SQLModel, table=True):
     amount: float
     note: str
     date: datetime = Field(default_factory=datetime.utcnow)
-    
+    # "Neutrale" Buchung: zaehlt weiterhin in den Kontostand/ins Gesamtvermoegen,
+    # wird aber aus den Monats-Statistiken (Cashflow, Kategorie-Auswertung, Budget)
+    # ausgeklammert. Fuer Sonderfaelle wie einen grossen Einmalkauf, der das
+    # Monats-Ausgabenvolumen nicht verfaelschen soll.
+    neutral: bool = Field(default=False)
+
     # NEU: ondelete="CASCADE" überall hinzugefügt (Löscht Buchungen, wenn Konto/Kategorie/User gelöscht wird)
     account_id: int = Field(foreign_key="account.id", ondelete="CASCADE")
     category_id: int = Field(foreign_key="category.id", ondelete="CASCADE")
@@ -59,6 +64,7 @@ class TransactionCreate(SQLModel):
     date: datetime = Field(default_factory=datetime.utcnow)
     account_id: int
     category_id: int
+    neutral: bool = False
 
 
 # --- PORTFOLIO ---

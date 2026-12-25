@@ -76,6 +76,21 @@ def _run_light_migrations() -> None:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE account ADD COLUMN opening_balance FLOAT DEFAULT 0"))
 
+    # transaction.neutral (aus Statistiken ausgeklammerte Buchung) nachruesten.
+    # Default FALSE, damit alle Bestandsbuchungen wie bisher in die Statistik zaehlen.
+    if "transaction" in tables:
+        cols = {c["name"] for c in insp.get_columns("transaction")}
+        if "neutral" not in cols:
+            with engine.begin() as conn:
+                if "postgresql" in str(engine.url):
+                    conn.execute(text(
+                        "ALTER TABLE \"transaction\" ADD COLUMN neutral BOOLEAN NOT NULL DEFAULT FALSE"
+                    ))
+                else:
+                    conn.execute(text(
+                        "ALTER TABLE \"transaction\" ADD COLUMN neutral BOOLEAN NOT NULL DEFAULT 0"
+                    ))
+
     # physicalasset.fineness: von INTEGER auf FLOAT/DOUBLE anheben, damit 4-stellige
     # Feinheiten wie 999,9 ‰ verlustfrei speicherbar sind. Nur auf Postgres noetig
     # (SQLite ist dynamisch typisiert). Idempotent: nur wenn Spalte noch integer ist.

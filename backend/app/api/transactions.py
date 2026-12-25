@@ -41,6 +41,8 @@ class TransactionUpdate(BaseModel):
     # datetime (nicht date!) – DB-Spalte Transaction.date und TransactionCreate sind datetime.
     # App/Web senden "YYYY-MM-DDTHH:MM:SS"; ein reines date-Feld wuerde das mit 422 ablehnen.
     date: datetime
+    # Optional (Default False), damit aeltere Clients ohne dieses Feld weiter funktionieren.
+    neutral: bool = False
 
 
 # ==========================================
@@ -124,6 +126,7 @@ def update_transaction(
     db_tx.category_id = transaction_data.category_id
     db_tx.account_id = transaction_data.account_id
     db_tx.date = transaction_data.date
+    db_tx.neutral = transaction_data.neutral
 
     # 3. Speichern
     session.add(db_tx)
