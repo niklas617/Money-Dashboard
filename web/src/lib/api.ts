@@ -198,6 +198,19 @@ export type PriceAlert = {
 }
 export type Category = { id: number; name: string; user_id?: number }
 
+/**
+ * Saldo-Korrektur aus einem Bank-Abgleich. KEINE Buchung: wirkt nur auf Kontostand
+ * und die Saldo-/Netto-Vermögens-Kurven, nicht auf Cashflow, Analyse oder Budgets.
+ */
+export type BalanceAdjustment = {
+  id: number
+  account_id: number
+  amount: number
+  note: string
+  date: string
+  user_id?: number
+}
+
 // ---------- Physische Werte (Edelmetalle) ----------
 export type MetalOption = { symbol: string; name: string; default_unit: string }
 
@@ -323,6 +336,18 @@ export const api = {
     request<HistoryPoint[]>('/portfolio/history', { signal }),
   netWorthHistory: (signal?: AbortSignal) =>
     request<NetWorthPoint[]>('/portfolio/net-worth', { signal }),
+  // Kursverlauf (EUR je Einheit) eines einzelnen Assets fuer die Detailseite.
+  assetHistory: (
+    symbol: string,
+    asset_type: string,
+    range: string,
+    coin_id?: string | null,
+    signal?: AbortSignal,
+  ) =>
+    request<{ points: HistoryPoint[] }>(
+      `/portfolio/asset-history${qs({ symbol, asset_type, range, coin_id: coin_id ?? undefined })}`,
+      { signal },
+    ),
   getTrades: (signal?: AbortSignal) => request<Trade[]>('/portfolio/trades', { signal }),
   createTrade: (payload: Partial<Trade>) =>
     request<Trade>('/portfolio/trades', { method: 'POST', json: payload }),
@@ -356,6 +381,14 @@ export const api = {
     data: { name?: string; currency?: string; opening_balance?: number },
   ) => request<Account>(`/accounts/${id}`, { method: 'PUT', json: data }),
   deleteAccountById: (id: number) => request(`/accounts/${id}`, { method: 'DELETE' }),
+
+  // Saldo-Korrekturen (Bank-Abgleich) – keine Buchungen, nur Kontostand + Kurven.
+  getAdjustments: (account_id: number, signal?: AbortSignal) =>
+    request<BalanceAdjustment[]>(`/accounts/${account_id}/adjustments`, { signal }),
+  createAdjustment: (account_id: number, payload: { amount: number; note?: string; date?: string }) =>
+    request<BalanceAdjustment>(`/accounts/${account_id}/adjustments`, { method: 'POST', json: payload }),
+  deleteAdjustment: (account_id: number, id: number) =>
+    request(`/accounts/${account_id}/adjustments/${id}`, { method: 'DELETE' }),
   getCategories: (signal?: AbortSignal) => request<Category[]>('/categories/', { signal }),
   createCategory: (name: string) =>
     request<Category>('/categories/', { method: 'POST', json: { name } }),

@@ -28,7 +28,7 @@ import {
   Skeleton,
   Spinner,
 } from '../components/ui'
-import { api, type Account, type Category, type Transaction } from '../lib/api'
+import { api, type Account, type BalanceAdjustment, type Category, type Transaction } from '../lib/api'
 import { cn } from '../lib/cn'
 import { CashflowCard } from '../components/CashflowCard'
 import { formatEUR, formatEURSigned, monthlyCashflow, parseAmount } from '../lib/format'
@@ -42,6 +42,7 @@ export function Accounts() {
   const [categories, setCategories] = useState<Category[]>([])
   const [activeAcc, setActiveAcc] = useState<number | null>(null)
   const [txs, setTxs] = useState<Transaction[]>([]) // laufendes Jahr
+  const [adjustments, setAdjustments] = useState<BalanceAdjustment[]>([])
   const [allTimeSum, setAllTimeSum] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadingTx, setLoadingTx] = useState(false)
@@ -77,13 +78,19 @@ export function Accounts() {
   const loadTx = async (accId: number) => {
     setLoadingTx(true)
     try {
-      const allTx = await api.getTransactions(accId, year)
+      // Buchungen + Saldo-Korrekturen (Bank-Abgleich) parallel laden.
+      const [allTx, adj] = await Promise.all([
+        api.getTransactions(accId, year),
+        api.getAdjustments(accId).catch(() => [] as BalanceAdjustment[]),
+      ])
       // Wie die Mobile-App: ALLE Buchungen des Kontos anzeigen/auswerten
       // (Liste, Analyse, Ein-/Ausgaben gesamt). Saldo = Summe aller Buchungen.
       setTxs(allTx)
+      setAdjustments(adj)
       setAllTimeSum(allTx.reduce((s, t) => s + t.amount, 0))
     } catch {
       setTxs([])
+      setAdjustments([])
       setAllTimeSum(0)
     } finally {
       setLoadingTx(false)
@@ -105,7 +112,10 @@ export function Accounts() {
   // --- Kennzahlen ---
   const now = new Date()
   const opening = activeAccount?.opening_balance ?? 0
-  const balance = opening + allTimeSum
+  // Summe aller Saldo-Korrekturen (Bank-Abgleich). Zaehlt in den Kontostand, aber
+  // nicht in Cashflow/Analyse/Budgets.
+  const adjSum = useMemo(() => adjustments.reduce((s, a) => s + a.amount, 0), [adjustments])
+  const balance = opening + allTimeSum + adjSum
 
   const yearStats = useMemo(() => {
     let income = 0
@@ -131,10 +141,17 @@ export function Accounts() {
         else mExpense += Math.abs(t.amount)
       }
     }
+    // Saldo-Korrekturen (Bank-Abgleich) zaehlen in die Einnahmen/Ausgaben GESAMT
+    // (unter dem Kontostand), aber NICHT in die Kategorie-Kuchen und NICHT in den
+    // Monats-Cashflow.
+    for (const a of adjustments) {
+      if (a.amount > 0) income += a.amount
+      else expense += Math.abs(a.amount)
+    }
     const toSlices = (m: Map<string, number>) =>
       [...m.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value)
     return { income, expense, mIncome, mExpense, incomeSlices: toSlices(inc), expenseSlices: toSlices(exp) }
-  }, [txs, catMap, now])
+  }, [txs, adjustments, catMap, now])
 
   // Cashflow-Karte: laufender Monat, sonst jüngster Monat mit Buchungen (nie leer).
   // Neutrale Buchungen werden ausgeklammert (sollen das Monatsvolumen nicht verfaelschen).
@@ -144,22 +161,27 @@ export function Accounts() {
   )
 
   // Kontostand-Verlauf: beginnt mit dem Anfangssaldo als eigener Basis-Punkt (ein Tag vor
-  // der ersten Buchung) und steigt/faellt kumuliert mit JEDER Buchung – auch neutralen,
-  // denn sie veraendern den echten Kontostand. So wird z. B. eine grosse Ausgabe sofort
-  // als sichtbare Stufe nach unten gezeichnet (nicht nur als geaenderte Zahl).
+  // dem ersten Ereignis) und steigt/faellt kumuliert mit JEDEM Ereignis: jeder Buchung
+  // (auch neutralen) UND jeder Saldo-Korrektur (Bank-Abgleich), denn beide veraendern den
+  // echten Kontostand. So wird z. B. eine grosse Ausgabe oder ein Abgleich sofort als
+  // sichtbare Stufe gezeichnet – nicht nur als geaenderte Zahl.
   const balanceSeries = useMemo(() => {
-    if (txs.length === 0) return []
-    const sorted = [...txs].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-    const firstDate = new Date(sorted[0].date)
+    const events: { date: string; amount: number }[] = [
+      ...txs.map((t) => ({ date: String(t.date), amount: t.amount })),
+      ...adjustments.map((a) => ({ date: String(a.date), amount: a.amount })),
+    ]
+    if (events.length === 0) return []
+    events.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    const firstDate = new Date(events[0].date)
     const baseDate = new Date(firstDate.getTime() - 86_400_000)
     const series = [{ date: baseDate.toISOString().slice(0, 10), value: opening }]
     let running = opening
-    for (const t of sorted) {
-      running += t.amount
-      series.push({ date: String(t.date).slice(0, 10), value: running })
+    for (const e of events) {
+      running += e.amount
+      series.push({ date: e.date.slice(0, 10), value: running })
     }
     return series
-  }, [txs, opening])
+  }, [txs, adjustments, opening])
 
   const visibleTxs = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -200,10 +222,22 @@ export function Accounts() {
 
   const reconcile = async (real: number) => {
     if (activeAcc == null) return
+    // Differenz zum aktuell angezeigten Kontostand als datierte Saldo-Korrektur buchen
+    // (KEINE Buchung): bewegt Kontostand + Kurve als Stufe am heutigen Tag, ohne die
+    // Historie rueckwirkend zu verschieben und ohne Cashflow/Analyse zu beeinflussen.
+    const delta = real - balance
+    if (Math.abs(delta) < 0.005) {
+      toast.success('Kontostand ist bereits aktuell.')
+      return
+    }
     try {
-      await api.updateAccount(activeAcc, { opening_balance: real - allTimeSum })
+      await api.createAdjustment(activeAcc, {
+        amount: delta,
+        note: 'Bank-Abgleich',
+        date: new Date().toISOString(),
+      })
       toast.success('Kontostand abgeglichen.')
-      await loadBase()
+      await loadTx(activeAcc)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Abgleich fehlgeschlagen.')
     }
@@ -292,6 +326,7 @@ export function Accounts() {
             />
             <p className="mt-2.5 text-[12px] text-text-muted">
               Anfangssaldo {formatEUR(opening)} · Buchungen {formatEURSigned(allTimeSum)}
+              {adjSum !== 0 && ` · Korrekturen ${formatEURSigned(adjSum)}`}
             </p>
             <div className="mt-4 flex gap-8">
               <HeroMini label="Einnahmen gesamt" value={yearStats.income} color="text-mint" />
@@ -614,8 +649,9 @@ function ReconcileModal({
     <Modal open={open} onClose={onClose} title="Mit Bank abgleichen">
       <div className="flex flex-col gap-4">
         <p className="text-[13.5px] leading-relaxed text-text-secondary">
-          Gib den aktuellen Kontostand aus deiner Bank-App ein. Der Anfangssaldo wird automatisch so gesetzt,
-          dass es exakt passt — und die Übersicht rechnet damit.
+          Gib den aktuellen Kontostand aus deiner Bank-App ein. Die Differenz wird als Korrektur zum heutigen
+          Tag verbucht — sie passt Kontostand und Verlaufs-Kurve an, zählt aber nicht in Cashflow, Analyse oder
+          Budgets.
         </p>
         <label className="flex flex-col gap-1.5">
           <span className="text-[12px] font-semibold text-text-secondary">Echter Kontostand (€)</span>

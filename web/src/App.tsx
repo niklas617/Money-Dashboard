@@ -4,6 +4,7 @@ import { useAuth } from './lib/auth'
 import { Login } from './pages/Login'
 import { Overview } from './pages/Overview'
 import { Portfolio } from './pages/Portfolio'
+import { AssetDetail } from './pages/AssetDetail'
 import { Trades } from './pages/Trades'
 import { Physical } from './pages/Physical'
 import { PhysicalDetail } from './pages/PhysicalDetail'
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="/" element={<Overview />} />
         <Route path="/portfolio" element={<Portfolio />} />
         <Route path="/portfolio/trades" element={<Trades />} />
+        <Route path="/portfolio/asset/:symbol" element={<AssetDetail />} />
         <Route path="/sachwerte" element={<Physical />} />
         <Route path="/sachwerte/:metal" element={<PhysicalDetail />} />
         <Route path="/konten" element={<Accounts />} />

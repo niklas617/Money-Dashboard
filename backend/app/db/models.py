@@ -44,6 +44,19 @@ class Transaction(SQLModel, table=True):
     user_id: Optional[int] = Field(default=None, foreign_key="user.id", ondelete="CASCADE")
 
 
+class BalanceAdjustment(SQLModel, table=True):
+    # Saldo-Korrektur aus einem Bank-Abgleich. KEINE Buchung: zaehlt NICHT in
+    # Cashflow, Kategorie-Analyse oder Budgets und erscheint nicht in der
+    # Buchungsliste. Sie veraendert aber den Kontostand / das Gesamtvermoegen und
+    # wird als datierte Stufe in den Saldo- und Netto-Vermoegens-Kurven gezeichnet.
+    id: Optional[int] = Field(default=None, primary_key=True)
+    account_id: int = Field(foreign_key="account.id", ondelete="CASCADE")
+    amount: float                 # Delta auf den Kontostand (+/-)
+    note: str = Field(default="")
+    date: datetime = Field(default_factory=datetime.utcnow)
+    user_id: Optional[int] = Field(default=None, foreign_key="user.id", ondelete="CASCADE")
+
+
 # --- 2. EINGABE-MODELLE (Das, was das Frontend schickt) ---
 
 class UserCreate(SQLModel):
@@ -65,6 +78,12 @@ class TransactionCreate(SQLModel):
     account_id: int
     category_id: int
     neutral: bool = False
+
+
+class BalanceAdjustmentCreate(SQLModel):
+    amount: float
+    note: str = ""
+    date: datetime = Field(default_factory=datetime.utcnow)
 
 
 # --- PORTFOLIO ---

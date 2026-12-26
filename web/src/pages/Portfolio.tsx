@@ -219,7 +219,11 @@ export function Portfolio() {
               <SectionHeader title="Positionen" />
               <div className="flex flex-col gap-3">
                 {holdings.map((h) => (
-                  <HoldingCard key={h.symbol} h={h} />
+                  <HoldingCard
+                    key={h.symbol}
+                    h={h}
+                    onClick={() => navigate(`/portfolio/asset/${encodeURIComponent(h.symbol)}`)}
+                  />
                 ))}
               </div>
             </div>
@@ -328,11 +332,11 @@ function Kpi({
   )
 }
 
-function HoldingCard({ h }: { h: Holding }) {
+function HoldingCard({ h, onClick }: { h: Holding; onClick?: () => void }) {
   const isStock = h.asset_type === 'stock'
   const up = h.unrealized_pnl >= 0
   return (
-    <Card className="p-4">
+    <Card className="p-4" onClick={onClick}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <span
@@ -350,9 +354,12 @@ function HoldingCard({ h }: { h: Holding }) {
             <div className="max-w-[160px] truncate text-[12px] text-text-muted">{h.asset_name}</div>
           </div>
         </div>
-        <div className="flex flex-col items-end gap-1.5">
-          <span className="tnum text-[15.5px] font-bold text-text-primary">{formatEUR(h.current_value)}</span>
-          <PerformancePill text={formatPercent(h.unrealized_pnl_pct)} positive={up} />
+        <div className="flex items-center gap-2.5">
+          <div className="flex flex-col items-end gap-1.5">
+            <span className="tnum text-[15.5px] font-bold text-text-primary">{formatEUR(h.current_value)}</span>
+            <PerformancePill text={formatPercent(h.unrealized_pnl_pct)} positive={up} />
+          </div>
+          {onClick && <ArrowRight size={17} className="text-text-muted" />}
         </div>
       </div>
 

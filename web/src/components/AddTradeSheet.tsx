@@ -13,10 +13,15 @@ export function AddTradeSheet({
   open,
   onClose,
   onSaved,
+  presetAsset,
+  presetTradeType,
 }: {
   open: boolean
   onClose: () => void
   onSaved: () => void
+  /** Vorbelegtes Asset (z. B. von der Detailseite „Nachkaufen"/„Verkaufen"). */
+  presetAsset?: { symbol: string; name: string; asset_type: 'stock' | 'crypto'; coin_id?: string | null }
+  presetTradeType?: 'BUY' | 'SELL'
 }) {
   const toast = useToast()
   const [step, setStep] = useState<Step>('search')
@@ -46,8 +51,41 @@ export function AddTradeSheet({
       setPrice('')
       setTradeType('BUY')
       setTradeDate(new Date().toISOString().slice(0, 10))
+      return
     }
-  }, [open])
+    // Mit vorbelegtem Asset (Detailseite): Suche ueberspringen, direkt ins Formular,
+    // Live-Kurs laden.
+    if (presetAsset) {
+      setQuantity('')
+      setTradeDate(new Date().toISOString().slice(0, 10))
+      setTradeType(presetTradeType ?? 'BUY')
+      setStep('form')
+      setLoadingLookup(true)
+      api
+        .lookupAsset(presetAsset.symbol, presetAsset.asset_type, presetAsset.coin_id ?? undefined)
+        .then((data) => {
+          setLookup({ ...data, coin_id: data.coin_id ?? presetAsset.coin_id ?? null })
+          setPrice(String(data.price_eur || data.current_price || ''))
+        })
+        .catch(() => {
+          // Fallback: Formular trotzdem mit dem Asset nutzbar (Preis leer).
+          setLookup({
+            symbol: presetAsset.symbol,
+            name: presetAsset.name,
+            asset_type: presetAsset.asset_type,
+            coin_id: presetAsset.coin_id ?? null,
+            price_eur: 0,
+            price_usd: 0,
+            current_price: 0,
+            native_currency: 'EUR',
+            logo_url: '',
+          })
+          setPrice('')
+        })
+        .finally(() => setLoadingLookup(false))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, presetAsset?.symbol, presetAsset?.asset_type, presetTradeType])
 
   // Debounced Suche
   useEffect(() => {

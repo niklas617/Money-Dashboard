@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from backend.app.api.auth import get_current_user
 from backend.app.db.database import engine
-from backend.app.db.models import Trade, TradeCreate, User, Transaction, Account, PhysicalAsset
+from backend.app.db.models import Trade, TradeCreate, User, Transaction, Account, PhysicalAsset, BalanceAdjustment
 
 router = APIRouter()
 
@@ -973,6 +973,53 @@ def get_portfolio_history(
     return result
 
 
+@router.get("/asset-history")
+def get_asset_history(
+    symbol: str,
+    asset_type: str,
+    coin_id: Optional[str] = None,
+    range: str = "1J",
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Kursverlauf (EUR je Einheit) EINES Assets fuer die Detailseite.
+    Nur fuer Symbole, die der Nutzer selbst handelt (kein offener Kurs-Proxy).
+    Rueckgabe: {"points": [{"date","value"}]} – analog zur Metall-Historie.
+    """
+    sym = (symbol or "").upper().strip()
+    atype = (asset_type or "").lower().strip()
+
+    own = session.exec(
+        select(Trade).where(Trade.user_id == current_user.id, Trade.symbol == sym)
+    ).all()
+    if not own:
+        raise HTTPException(status_code=404, detail="Kein Trade fuer dieses Symbol")
+
+    days_map = {"1W": 7, "1M": 30, "6M": 180, "1J": 365, "5J": 1825, "MAX": None}
+    if range not in days_map:
+        range = "1J"
+    today = datetime.utcnow().date()
+    if days_map[range] is None:
+        start_d = _to_date(min(own, key=lambda t: t.date).date)
+    else:
+        start_d = today - timedelta(days=days_map[range])
+
+    cid = coin_id or (own[0].coin_id if own else None)
+    hist = fetch_price_history(
+        {sym: atype},
+        datetime(start_d.year, start_d.month, start_d.day),
+        {sym: cid} if cid else None,
+    )
+    series = hist.get(sym, {})
+    start_str = start_d.strftime("%Y-%m-%d")
+    points = [
+        {"date": d, "value": round(p, 4)}
+        for d, p in sorted(series.items())
+        if d >= start_str and p and p > 0
+    ]
+    return {"points": points}
+
+
 @router.get("/net-worth")
 def get_net_worth_history(
     session: Session = Depends(get_session),
@@ -1021,28 +1068,39 @@ def get_net_worth_history(
     total_opening = sum((a.opening_balance or 0.0) for a in accounts)
 
     fiat_tx = session.exec(select(Transaction).where(Transaction.user_id == current_user.id)).all()
+    # Saldo-Korrekturen (Bank-Abgleich) sind KEINE Buchungen, veraendern aber den
+    # Kontostand. Sie fliessen hier – genau wie Buchungen – als datierte Ereignisse in
+    # die Kurve ein, damit ein Abgleich als sichtbare Stufe erscheint.
+    fiat_adj = session.exec(
+        select(BalanceAdjustment).where(BalanceAdjustment.user_id == current_user.id)
+    ).all()
+
+    # Gemeinsame, nach Datum sortierte Ereignisliste (Buchungen + Korrekturen).
+    fiat_events = [(_to_date(t.date), t.amount) for t in fiat_tx]
+    fiat_events += [(_to_date(a.date), a.amount) for a in fiat_adj]
+
     fiat_history = {}
     fiat_balance = total_opening
-    if fiat_tx:
-        sorted_fiat = sorted(fiat_tx, key=lambda t: t.date)
-        fiat_start = _to_date(sorted_fiat[0].date)
+    if fiat_events:
+        fiat_events.sort(key=lambda e: e[0])
+        fiat_start = fiat_events[0][0]
         fiat_today = datetime.utcnow().date()
 
-        # Basislinie: der Kontostand VOR der ersten Buchung = Anfangssaldo. Als eigener,
-        # datierter Punkt (ein Tag vor der ersten Buchung) sorgt er dafuer, dass schon die
-        # erste Buchung als sichtbare Stufe erscheint – statt als einzelner flacher Punkt,
-        # den der automatisch skalierte Chart nicht von "keine Aenderung" unterscheiden kann.
+        # Basislinie: der Kontostand VOR dem ersten Ereignis = Anfangssaldo. Als eigener,
+        # datierter Punkt (ein Tag davor) sorgt er dafuer, dass schon das erste Ereignis
+        # als sichtbare Stufe erscheint – statt als einzelner flacher Punkt, den der
+        # automatisch skalierte Chart nicht von "keine Aenderung" unterscheiden kann.
         baseline_d = fiat_start - timedelta(days=1)
         fiat_history[baseline_d.strftime("%Y-%m-%d")] = fiat_balance
 
-        tx_idx = 0
+        ev_idx = 0
         for current_dt in pd.date_range(start=fiat_start, end=fiat_today, freq="D"):
             current_d = current_dt.date()
             date_str = current_d.strftime("%Y-%m-%d")
 
-            while tx_idx < len(sorted_fiat) and _to_date(sorted_fiat[tx_idx].date) <= current_d:
-                fiat_balance += sorted_fiat[tx_idx].amount
-                tx_idx += 1
+            while ev_idx < len(fiat_events) and fiat_events[ev_idx][0] <= current_d:
+                fiat_balance += fiat_events[ev_idx][1]
+                ev_idx += 1
 
             fiat_history[date_str] = fiat_balance
 

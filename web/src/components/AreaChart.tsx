@@ -11,6 +11,11 @@ type Props = {
   formatValue: (v: number) => string
   /** Optionale horizontale Markierung (z. B. eigener Einstandspreis). */
   refLine?: { value: number; label?: string }
+  /** Optionale Kauf/Verkauf-Punkte. x = naechstgelegenes Datum; y = `value`
+   *  (gezahlter/erzielter Preis je Einheit), damit die Ø-Einstand-Linie bei
+   *  einem einzelnen Kauf genau durch den Punkt laeuft. Ohne `value` faellt der
+   *  Punkt auf die Kurs-Kurve zurueck. */
+  markers?: { date: string; kind?: 'BUY' | 'SELL'; value?: number }[]
 }
 
 // Catmull-Rom -> kubische Bezier fuer eine weiche Kurve
@@ -40,6 +45,7 @@ export function AreaChart({
   colorSoft = '#5CEFC0',
   formatValue,
   refLine,
+  markers,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -67,6 +73,12 @@ export function AreaChart({
     const values = data.map((d) => d.value)
     // Einstands-Linie in die Skala einbeziehen, damit sie immer sichtbar ist.
     if (refLine && Number.isFinite(refLine.value)) values.push(refLine.value)
+    // Marker-Preise (Kauf/Verkauf) einbeziehen, damit kein Punkt abgeschnitten wird.
+    if (markers) {
+      for (const m of markers) {
+        if (m.value != null && Number.isFinite(m.value)) values.push(m.value)
+      }
+    }
     let min = Math.min(...values)
     let max = Math.max(...values)
     let pad = (max - min) * 0.14
@@ -84,7 +96,7 @@ export function AreaChart({
       y: padTop + innerH - ((d.value - min) / range) * innerH,
     }))
     return { pts, min, max, innerH, stepX }
-  }, [width, data, height, refLine])
+  }, [width, data, height, refLine, markers])
 
   if (!geo) {
     return <div ref={wrapRef} style={{ height }} className="w-full" />
@@ -92,6 +104,32 @@ export function AreaChart({
 
   const { pts } = geo
   const line = smoothPath(pts)
+
+  // Kauf/Verkauf-Marker: jeweils am naechstgelegenen Datenpunkt platzieren.
+  const markerPts =
+    markers && markers.length > 0 && data.length > 0
+      ? markers
+          .map((m) => {
+            const t = new Date(m.date).getTime()
+            if (Number.isNaN(t)) return null
+            let nearest = 0
+            let best = Infinity
+            for (let i = 0; i < data.length; i++) {
+              const dx = Math.abs(new Date(data[i].date).getTime() - t)
+              if (dx < best) {
+                best = dx
+                nearest = i
+              }
+            }
+            // y aus dem gezahlten/erzielten Preis (value); sonst auf die Kurve fallen.
+            const y =
+              m.value != null && Number.isFinite(m.value)
+                ? padTop + geo.innerH - ((m.value - geo.min) / (geo.max - geo.min || 1)) * geo.innerH
+                : pts[nearest].y
+            return { x: pts[nearest].x, y, kind: m.kind ?? 'BUY' }
+          })
+          .filter((p): p is { x: number; y: number; kind: 'BUY' | 'SELL' } => p != null)
+      : []
 
   // Y-Position der optionalen Einstands-Linie
   const refY =
@@ -200,6 +238,18 @@ export function AreaChart({
             )}
           </g>
         )}
+
+        {markerPts.map((m, i) => (
+          <circle
+            key={`mk-${i}`}
+            cx={m.x}
+            cy={m.y}
+            r={4.5}
+            fill="#0E1512"
+            stroke={m.kind === 'SELL' ? '#FF6B6B' : '#63A9FF'}
+            strokeWidth={2.5}
+          />
+        ))}
 
         {monthLabels.map((m, i) => (
           <text
