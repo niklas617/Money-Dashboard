@@ -176,7 +176,7 @@ export function AssetDetail() {
                 data={history}
                 formatValue={formatPrice}
                 height={230}
-                refLine={holding.avg_buy_in > 0 ? { value: holding.avg_buy_in, label: 'Ø Einstand' } : undefined}
+                refLine={holding.avg_buy_in > 0 ? { value: holding.avg_buy_in } : undefined}
                 markers={sortedTrades.map((t) => ({
                   date: t.date,
                   kind: t.trade_type,
