@@ -3,7 +3,7 @@ from dotenv import load_dotenv  # <-- NEU
 load_dotenv()
 import json
 import io
-from typing import List
+from typing import List, Optional
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -43,6 +43,10 @@ class TransactionUpdate(BaseModel):
     date: datetime
     # Optional (Default False), damit aeltere Clients ohne dieses Feld weiter funktionieren.
     neutral: bool = False
+    # Verknuepfung mit einem Vertrag/Abo. Wird NUR angewendet, wenn der Client das Feld
+    # mitschickt (model_fields_set) – so loescht die normale Buchungs-Bearbeitung eine
+    # bestehende Verknuepfung nicht versehentlich.
+    contract_id: Optional[int] = None
 
 
 # ==========================================
@@ -127,6 +131,9 @@ def update_transaction(
     db_tx.account_id = transaction_data.account_id
     db_tx.date = transaction_data.date
     db_tx.neutral = transaction_data.neutral
+    # Verknuepfung zum Vertrag nur anfassen, wenn der Client sie ausdruecklich mitschickt.
+    if "contract_id" in transaction_data.model_fields_set:
+        db_tx.contract_id = transaction_data.contract_id
 
     # 3. Speichern
     session.add(db_tx)

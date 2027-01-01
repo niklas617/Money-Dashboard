@@ -14,6 +14,7 @@ from backend.app.api import portfolio
 from backend.app.api import budgets
 from backend.app.api import alerts
 from backend.app.api import physical
+from backend.app.api import contracts
 
 app = FastAPI(title=settings.app_name)
 
@@ -46,6 +47,7 @@ app.include_router(portfolio.router, prefix="/portfolio", tags=["Portfolio"])
 app.include_router(budgets.router, prefix="/budgets", tags=["Budgets"])
 app.include_router(alerts.router, prefix="/alerts", tags=["Alerts"])
 app.include_router(physical.router, prefix="/physical", tags=["Physical"])
+app.include_router(contracts.router, prefix="/contracts", tags=["Contracts"])
 
 @app.get("/health", tags=["System"])
 def health():

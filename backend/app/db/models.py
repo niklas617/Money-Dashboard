@@ -1,5 +1,5 @@
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, date
 from sqlmodel import SQLModel, Field
 
 # --- 1. DATENBANK-TABELLEN (Das, was gespeichert wird) ---
@@ -41,6 +41,10 @@ class Transaction(SQLModel, table=True):
     # NEU: ondelete="CASCADE" überall hinzugefügt (Löscht Buchungen, wenn Konto/Kategorie/User gelöscht wird)
     account_id: int = Field(foreign_key="account.id", ondelete="CASCADE")
     category_id: int = Field(foreign_key="category.id", ondelete="CASCADE")
+    # Optionale Verknuepfung mit einem Vertrag/Abo (Modul "Vertraege & Abos").
+    # Bewusst ohne DB-Fremdschluessel (einfache Light-Migration, plattformunabhaengig):
+    # beim Loeschen eines Vertrags setzt das Backend diese Spalte wieder auf NULL.
+    contract_id: Optional[int] = Field(default=None, index=True)
     user_id: Optional[int] = Field(default=None, foreign_key="user.id", ondelete="CASCADE")
 
 
@@ -78,6 +82,7 @@ class TransactionCreate(SQLModel):
     account_id: int
     category_id: int
     neutral: bool = False
+    contract_id: Optional[int] = None
 
 
 class BalanceAdjustmentCreate(SQLModel):
@@ -209,4 +214,113 @@ class PriceCache(SQLModel, table=True):
     key: str = Field(primary_key=True)
     data: str                      # JSON-String
     updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+# --- VERTRAEGE & ABOS (Fixkosten, Kuendigungsfristen) ---
+# Ein Datensatz = EIN laufender Vertrag / Abo. Betraege als GANZE CENT (int),
+# damit keine Rundungsfehler entstehen (erst summieren, dann runden – im Client).
+# Datumsfelder als reines Datum (date), Anzeige im Client als TT.MM.JJJJ.
+
+class Contract(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    amount_cents: int                      # Gesamtpreis in ganzen Cent
+    rhythm: str                            # "monthly"|"quarterly"|"semiannual"|"annual"
+
+    provider: Optional[str] = Field(default=None)
+    category: Optional[str] = Field(default=None)          # Freitext-Kategorie des Vertrags
+    contract_number: Optional[str] = Field(default=None)
+
+    start_date: Optional[date] = Field(default=None)
+    end_date: Optional[date] = Field(default=None)
+    next_charge_date: Optional[date] = Field(default=None)
+
+    # Kuendigungsfrist: Zahl + Einheit ("days"|"weeks"|"months")
+    cancellation_period_value: Optional[int] = Field(default=None)
+    cancellation_period_unit: Optional[str] = Field(default=None)
+
+    # Verlaengerung: "none" (keine) | "months" (um X Monate) | "open" (unbefristet weiter)
+    renewal_type: str = Field(default="none")
+    renewal_months: Optional[int] = Field(default=None)
+
+    notes: Optional[str] = Field(default=None)
+
+    contact_name: Optional[str] = Field(default=None)
+    contact_phone: Optional[str] = Field(default=None)
+    contact_email: Optional[str] = Field(default=None)
+
+    # Status: "active" | "cancelled" (gekuendigt, laeuft bis cancelled_until) | "expired"
+    status: str = Field(default="active")
+    cancelled_until: Optional[date] = Field(default=None)
+
+    # Probeabo
+    is_trial: bool = Field(default=False)
+    trial_end_date: Optional[date] = Field(default=None)
+
+    # Geteilter Vertrag: "none" | "amount" (mein Anteil in Cent) | "percent" (mein Anteil in %)
+    share_type: str = Field(default="none")
+    share_value: Optional[float] = Field(default=None)
+
+    # Preisverlauf als JSON-String: [{"amount_cents": int, "valid_from": "YYYY-MM-DD"}]
+    # Der Client pflegt die Liste und schickt sie komplett mit (plattformunabhaengig,
+    # kein JSON-Spaltentyp noetig -> laeuft identisch auf SQLite und Postgres).
+    price_history: str = Field(default="[]")
+
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    user_id: Optional[int] = Field(default=None, foreign_key="user.id", ondelete="CASCADE")
+
+
+class ContractCreate(SQLModel):
+    name: str
+    amount_cents: int
+    rhythm: str = "monthly"
+    provider: Optional[str] = None
+    category: Optional[str] = None
+    contract_number: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    next_charge_date: Optional[date] = None
+    cancellation_period_value: Optional[int] = None
+    cancellation_period_unit: Optional[str] = None
+    renewal_type: str = "none"
+    renewal_months: Optional[int] = None
+    notes: Optional[str] = None
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    status: str = "active"
+    cancelled_until: Optional[date] = None
+    is_trial: bool = False
+    trial_end_date: Optional[date] = None
+    share_type: str = "none"
+    share_value: Optional[float] = None
+    price_history: str = "[]"
+
+
+class ContractUpdate(SQLModel):
+    # Alle Felder optional -> partielles Update.
+    name: Optional[str] = None
+    amount_cents: Optional[int] = None
+    rhythm: Optional[str] = None
+    provider: Optional[str] = None
+    category: Optional[str] = None
+    contract_number: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    next_charge_date: Optional[date] = None
+    cancellation_period_value: Optional[int] = None
+    cancellation_period_unit: Optional[str] = None
+    renewal_type: Optional[str] = None
+    renewal_months: Optional[int] = None
+    notes: Optional[str] = None
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    status: Optional[str] = None
+    cancelled_until: Optional[date] = None
+    is_trial: Optional[bool] = None
+    trial_end_date: Optional[date] = None
+    share_type: Optional[str] = None
+    share_value: Optional[float] = None
+    price_history: Optional[str] = None
 

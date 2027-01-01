@@ -112,6 +112,14 @@ def _run_light_migrations() -> None:
             if "purchase_spot_source" not in cols:
                 conn.execute(text("ALTER TABLE physicalasset ADD COLUMN purchase_spot_source VARCHAR"))
 
+    # transaction.contract_id (Verknuepfung Buchung <-> Vertrag/Abo) nachruesten.
+    # Einfache nullbare Spalte ohne DB-Fremdschluessel (plattformunabhaengig).
+    if "transaction" in tables:
+        cols = {c["name"] for c in insp.get_columns("transaction")}
+        if "contract_id" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text('ALTER TABLE "transaction" ADD COLUMN contract_id INTEGER'))
+
 
 def init_db() -> None:
     SQLModel.metadata.create_all(engine)
